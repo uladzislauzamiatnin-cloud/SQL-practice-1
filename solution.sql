@@ -31,7 +31,7 @@ JOIN rental r ON i.inventory_id = r.inventory_id
 JOIN payment p ON r.rental_id = p.rental_id
 GROUP BY c.category_id, c.name
 ORDER BY total_spent DESC
-LIMIT 1;
+FETCH FIRST 1 ROW WITH TIES; 
 
 -- FOURTH QUERY: Print the names of movies that are not in the inventory. Write a query without using the IN operator.
 SELECT
@@ -66,38 +66,49 @@ GROUP BY ci.city_id, ci.city
 ORDER BY inactive_customer DESC;
 
 -- SEVENTH QUERY: Output the category of movies that have the highest number of total rental hours in the city (customer.address_id in this city) and that start with the letter “a”. Do the same for cities that have a “-” in them. Write everything in one query.
-(
-SELECT
-    'Cities starting with A' AS city_group,
-    c.name AS category,
-    ROUND(SUM(EXTRACT(EPOCH FROM (r.return_date - r.rental_date))/3600), 2) AS total_hours
-FROM category c
-JOIN film_category fc ON c.category_id = fc.category_id
-JOIN inventory i ON fc.film_id = i.film_id
-JOIN rental r ON i.inventory_id = r.inventory_id
-JOIN customer cu ON r.customer_id = cu.customer_id
-JOIN address a ON cu.address_id = a.address_id
-JOIN city ci ON a.city_id = ci.city_id
-WHERE ci.city ILIKE 'a%'
-GROUP BY c.category_id, c.name
-ORDER BY total_hours DESC
-LIMIT 1
+WITH rental_hours AS (
+    SELECT
+        c.category_id,
+        c.name AS category,
+        ci.city,
+        EXTRACT(EPOCH FROM (r.return_date - r.rental_date)) / 3600 AS hours
+    FROM category c
+    JOIN film_category fc ON c.category_id = fc.category_id
+    JOIN inventory i ON fc.film_id = i.film_id
+    JOIN rental r ON i.inventory_id = r.inventory_id
+    JOIN customer cu ON r.customer_id = cu.customer_id
+    JOIN address a ON cu.address_id = a.address_id
+    JOIN city ci ON a.city_id = ci.city_id
+    WHERE r.return_date IS NOT NULL
+        AND (ci.city ILIKE 'a%' OR ci.city LIKE '%-%')
+),
+city_groups AS (
+    (
+        SELECT
+            'Cities starting with A' AS city_group,
+            category,
+            SUM(hours) AS total_hours
+        FROM rental_hours
+        WHERE city ILIKE 'a%'
+        GROUP BY category_id, category
+        ORDER BY total_hours DESC
+        FETCH FIRST 1 ROW WITH TIES
+    )
+    UNION ALL
+    (
+        SELECT
+            'Cities with -' AS city_group,
+            category,
+            SUM(hours) AS total_hours
+        FROM rental_hours
+        WHERE city LIKE '%-%'
+        GROUP BY category_id, category
+        ORDER BY total_hours DESC
+        FETCH FIRST 1 ROW WITH TIES
+    )   
 )
-UNION ALL
-(
 SELECT
-    'Cities with -' AS city_group,
-    c.name AS category,
-    ROUND(SUM(EXTRACT(EPOCH FROM (r.return_date - r.rental_date))/3600), 2) AS total_hours
-FROM category c
-JOIN film_category fc ON c.category_id = fc.category_id
-JOIN inventory i ON fc.film_id = i.film_id
-JOIN rental r ON i.inventory_id = r.inventory_id
-JOIN customer cu ON r.customer_id = cu.customer_id
-JOIN address a ON cu.address_id = a.address_id
-JOIN city ci ON a.city_id = ci.city_id
-WHERE ci.city LIKE '%-%'
-GROUP BY c.category_id, c.name
-ORDER BY total_hours DESC
-LIMIT 1
-);
+    city_group,
+    category,
+    ROUND(total_hours, 2) AS total_hours
+FROM city_groups;
